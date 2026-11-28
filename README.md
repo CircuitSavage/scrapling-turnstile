@@ -1,10 +1,10 @@
 <a href="https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile">
-  <img src="https://raw.githubusercontent.com/CircuitSavage/scrapling-turnstile/main/assets/peak-banner.png" alt="Peak — solve Cloudflare Turnstile and the 5s challenge in about a second" width="100%">
+  <img src="https://raw.githubusercontent.com/CircuitSavage/scrapling-turnstile/main/assets/peak-banner.png" alt="Peak: solve Cloudflare Turnstile and the 5-second challenge" width="100%">
 </a>
 
 # scrapling-turnstile
 
-Solve Cloudflare Turnstile inside a [Scrapling](https://github.com/D4Vinci/Scrapling) `StealthyFetcher` fetch. It reads the sitekey off the page, gets a token from [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile), writes it into `cf-turnstile-response`, and fires the widget callback — so the fetch clears the Turnstile/403 wall and you parse the page you actually wanted.
+Solve Cloudflare Turnstile inside a [Scrapling](https://github.com/D4Vinci/Scrapling) `StealthyFetcher` fetch. It reads the sitekey off the page, gets a token from [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile), writes it into `cf-turnstile-response`, and fires the widget callback. The fetch clears the Turnstile/403 wall and you parse the page you asked for.
 
 ```python
 from scrapling.fetchers import StealthyFetcher
@@ -16,9 +16,9 @@ print(page.css_first("h1::text"))
 
 ## Why this exists
 
-`StealthyFetcher` runs Camoufox, a fingerprint-patched Firefox. That fingerprint is real enough that plenty of low-risk Turnstile widgets pass on their own, and this package leans on that first: it checks whether `cf-turnstile-response` is already filled and, if it is, hands you that token for free.
+`StealthyFetcher` runs Camoufox, a fingerprint-patched Firefox. Plenty of low-risk Turnstile widgets pass on that fingerprint alone, and this package checks for that first. If `cf-turnstile-response` is already filled, you get that token for free.
 
-The wall shows up when the widget scores the session as risky. Turnstile weighs the IP and the session history, not the checkbox. From a datacenter IP with no trusted past, a fetch gets held at the "Verifying..." spinner or looped through an invisible challenge that never resolves — and Scrapling hands you a 403 or the challenge HTML instead of the page. Waiting longer does nothing, because the token you need is minted by Cloudflare's risk engine, not by the interaction.
+The wall shows up when the widget scores the session as risky. Turnstile weighs the IP and the session history far more than the checkbox. From a datacenter IP with no trusted past, the widget holds a fetch at the "Verifying..." spinner or loops it through an invisible challenge that never resolves, and Scrapling hands you a 403 or the challenge HTML. Waiting longer does nothing, because Cloudflare's risk engine mints the token and the click does not.
 
 So when the native pass stalls, this reads the sitekey, sends it to Peak, and injects the token Cloudflare's `siteverify` will accept. Drop in an API key and the blocked fetch keeps moving.
 
@@ -29,11 +29,11 @@ pip install scrapling scrapling-turnstile
 scrapling install   # one-time: pull the Camoufox browser Scrapling drives
 ```
 
-The package itself has no runtime dependencies — it drives the Scrapling page you already have. `scrapling` is the fetcher you run it against.
+The package has no runtime dependencies. It drives the Scrapling page you already have.
 
 ## Quickstart
 
-`turnstile_action()` returns a `page_action` you hand straight to `StealthyFetcher.fetch`. Scrapling calls it with the live page, the action solves and injects, and you get a parsed response back.
+`turnstile_action()` returns a `page_action` you pass to `StealthyFetcher.fetch`. Scrapling calls it with the live page, the action solves and injects, and you get a parsed response back.
 
 ```python
 import os
@@ -98,13 +98,13 @@ page = await StealthyFetcher.async_fetch(
 
 Scrapling's stealth and Peak cover different failure modes. Use them together.
 
-- **Let Scrapling try first.** `StealthyFetcher` on a clean fingerprint clears most non-interactive widgets with no solve at all. Give it a real locale and — for anything that matters — a residential or ISP `proxy`. `turnstile_action` returns that free token when it finds one, so you pay nothing on the pages that were never going to block you.
+- **Let Scrapling try first.** `StealthyFetcher` on a clean fingerprint clears most non-interactive widgets with no solve at all. Give it a real locale and, for anything that matters, a residential or ISP `proxy`. `turnstile_action` returns that free token when it finds one, so you pay nothing on the pages that were never going to block you.
 - **Solve through Peak when it stalls.** Datacenter egress, a high-risk sitekey, or an aggressive site will hold the widget open no matter how good the browser is. That is the case Peak handles: it returns a token minted against the sitekey, independent of your fetch's browser session.
-- **Match the egress.** If you pass a `proxy` to Peak, use the same IP the fetch goes out on. A token solved from one network and replayed from another is more likely to be rejected server-side.
+- **Match the egress.** If you pass a `proxy` to Peak, use the same IP the fetch goes out on. A site is more likely to reject a token solved on one network and replayed from another.
 
 ## What it does not do
 
-- **Not the full-page interstitial.** The Cloudflare "Just a moment" page that gates a whole domain and sets `cf_clearance` is a different challenge from an embedded Turnstile widget. This package handles the widget — the one that renders a `cf-turnstile` element and a `cf-turnstile-response` field. For the interstitial, Peak has a separate `cloudflare5stask`; see the [docs](https://peak.fo/docs/turnstile?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile).
+- **Not the full-page interstitial.** The Cloudflare "Just a moment" page that gates a whole domain and sets `cf_clearance` is a different challenge from an embedded Turnstile widget. This package handles the widget, the one that renders a `cf-turnstile` element and a `cf-turnstile-response` field. For the interstitial, Peak has a separate `cloudflare5stask`; see the [docs](https://peak.fo/docs/turnstile?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile).
 - **Not reCAPTCHA or hCaptcha.** Turnstile only.
 - **No magic on a banned IP.** If the target already blocked your IP range, get a better egress first. A valid token on a burned network still gets refused.
 
@@ -112,18 +112,18 @@ Scrapling's stealth and Peak cover different failure modes. Use them together.
 
 ### `turnstile_action(api_key=None, proxy=None, sitekey=None, timeout=180.0, use_existing=True)`
 
-Build a `page_action` for `StealthyFetcher.fetch(page_action=...)`. Solves, injects, and returns the page — the contract Scrapling expects. Keyword arguments match `solve_turnstile`.
+Build a `page_action` for `StealthyFetcher.fetch(page_action=...)`. Solves, injects, and returns the page, which is the contract Scrapling expects. Keyword arguments match `solve_turnstile`.
 
 ### `solve_turnstile(page, api_key=None, proxy=None, sitekey=None, timeout=180.0, use_existing=True)`
 
 Get a valid Turnstile token onto a `page` and inject it. Returns the token. Call it from inside your own `page_action` when you want to do more than solve.
 
-- `page` — the sync Playwright page handed to your action by `StealthyFetcher.fetch`, on a Turnstile-gated URL.
-- `api_key` — Peak key (`pk_...`). Falls back to `PEAK_API_KEY`.
-- `proxy` — optional proxy handed to Peak, e.g. `http://user:pass@host:port`. Use the same egress as the fetch.
-- `sitekey` — skip the DOM read and use this sitekey.
-- `timeout` — seconds to wait on Peak.
-- `use_existing` — if `True` (default), return a token Scrapling already earned instead of paying for a solve.
+- `page`: the sync Playwright page handed to your action by `StealthyFetcher.fetch`, on a Turnstile-gated URL.
+- `api_key`: Peak key (`pk_...`). Falls back to `PEAK_API_KEY`.
+- `proxy`: optional proxy handed to Peak, e.g. `http://user:pass@host:port`. Use the same egress as the fetch.
+- `sitekey`: skip the DOM read and use this sitekey.
+- `timeout`: seconds to wait on Peak.
+- `use_existing`: if `True` (default), return a token Scrapling already earned instead of paying for a solve.
 
 ### `read_sitekey(page)`
 
@@ -141,13 +141,13 @@ Write `token` into the response field(s) and fire the widget's `data-callback`. 
 
 The raw, blocking Peak call, in case you want the token without a page. Returns the token string or raises `PeakError`.
 
-**Async twins:** `async_turnstile_action`, `async_solve_turnstile`, `async_read_sitekey`, `async_existing_token`, `async_inject_token` — same signatures, for `StealthyFetcher.async_fetch`.
+**Async twins:** `async_turnstile_action`, `async_solve_turnstile`, `async_read_sitekey`, `async_existing_token`, `async_inject_token`. Same signatures, for `StealthyFetcher.async_fetch`.
 
 ## How it works
 
 1. If `use_existing`, read `cf-turnstile-response`; a filled field means Scrapling already passed, so return that token and skip the solve.
 2. Read the sitekey from the widget, or scrape it from the Cloudflare iframe `src` when the widget rendered implicitly.
-3. Call Peak `POST https://api.peak.fo/solve` with `task_type: "turnstiletask"`, the `sitekey`, `url: page.url`, and your optional `proxy` — over `X-API-Key`. Peak returns `{"success": true, "data": {"token": "..."}}`.
+3. Call Peak `POST https://api.peak.fo/solve` with `task_type: "turnstiletask"`, the `sitekey`, `url: page.url`, and your optional `proxy`, authenticated with the `X-API-Key` header. Peak returns `{"success": true, "data": {"token": "..."}}`.
 4. Inject the token into every `cf-turnstile-response` field (creating a hidden input if the widget hasn't rendered one) and invoke the widget's `data-callback`, so the host page's success handler runs.
 
 The sync path calls Peak inline, which is fine inside a synchronous `fetch` action. The async path runs the blocking call in a worker thread so the browser's event loop keeps ticking.
@@ -164,28 +164,34 @@ Create an app id at [peak.fo/dashboard/developer](https://peak.fo/dashboard/deve
 
 ## Powered by Peak
 
-This uses [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile), a Cloudflare specialist that returns a Turnstile token in about a second.
+This uses [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile), a solver built for Cloudflare Turnstile and the 5-second challenge.
 
 - **$0.90 per 1,000** successful Turnstile solves, down to **$0.35 at volume**.
-- **Pay only for successes** — a failed solve is not billed.
-- **About 1,000 free solves** to start, no card.
+- **Pay only for successes.** Peak does not bill a failed solve.
+- **1,000 free solves** to start, no card.
 
-→ [Get a free API key](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile) · [Turnstile docs](https://peak.fo/docs/turnstile?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile)
+→ [Get a free API key](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile) · [Turnstile docs](https://peak.fo/docs/turnstile?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile) · [Pricing](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile#pricing)
 
-## Other Peak wrappers
+## Troubleshooting
 
-Same solve, wired into other stacks:
+Every failure raises `PeakError`. The message tells you which step broke.
 
-- [camoufox-turnstile](https://github.com/CircuitSavage/camoufox-turnstile) — Turnstile in Camoufox (the browser under Scrapling's `StealthyFetcher`).
-- [playwright-turnstile](https://github.com/CircuitSavage/playwright-turnstile) — token injection for Playwright.
-- [selenium-turnstile](https://github.com/CircuitSavage/selenium-turnstile) — a valid token in Selenium, no physical click.
-- [scrapy-turnstile](https://github.com/CircuitSavage/scrapy-turnstile) — Scrapy middleware that keeps blocked spiders running.
-- [puppeteer-extra-plugin-turnstile](https://github.com/CircuitSavage/puppeteer-extra-plugin-turnstile) — a `puppeteer-extra` plugin.
-- [turnstile-curl](https://github.com/CircuitSavage/turnstile-curl) — solve from `curl_cffi`, no browser.
-- [cloudscraper-turnstile](https://github.com/CircuitSavage/cloudscraper-turnstile) — a `cloudscraper` drop-in.
-- [crawl4ai-turnstile](https://github.com/CircuitSavage/crawl4ai-turnstile) — Turnstile solving for Crawl4AI.
+- **`PeakError: No Turnstile sitekey on the page. Has the widget rendered yet?`** The action ran before the widget existed. Pass `wait_selector=".cf-turnstile"` and `wait_selector_state="attached"` to `StealthyFetcher.fetch`, as the quickstart does. A widget built by `turnstile.render()` with no `data-sitekey` attribute still exposes the key in the `challenges.cloudflare.com` iframe `src`, so wait for that iframe. If you know the key, pass `sitekey=`. [How to find a Cloudflare Turnstile sitekey](https://blog.peak.fo/how-to-find-a-cloudflare-turnstile-sitekey/) shows where sites hide it.
+- **`PeakError: No Peak API key.`** Neither `api_key=` nor `PEAK_API_KEY` held a key. Keys start with `pk_`; the free one comes from the [dashboard](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile).
+- **`PeakError: Peak HTTP <status>: ...`** Peak refused the request, and the body after the colon is Peak's own reason. Check the key and the balance first.
+- **`PeakError: Could not reach Peak: ...`** The request never left your network. Check DNS, the firewall, and any `HTTPS_PROXY` variable in the environment, since `urllib` honours it.
+- **`PeakError: Solve failed: ...`** Peak answered with `success: false` and did not bill the solve. Common causes: a sitekey that does not belong to `page.url`, or a `proxy=` Peak could not connect through. The [Cloudflare Turnstile error codes](https://blog.peak.fo/cloudflare-turnstile-error-codes/) post covers the widget-side codes (110200, 300030, 600010 and the rest).
+- **The token is in the field and the page does not move.** `inject_token` returns `True` only when it found a `data-callback` function and called it. A site that passes a closure to `turnstile.render({callback: ...})` keeps that function out of reach. Write your own `page_action`, call `solve_turnstile(page)`, then click the submit button. [cf-turnstile-response is empty](https://blog.peak.fo/cf-turnstile-response-empty/) and [the cf-turnstile-response token explained](https://blog.peak.fo/the-cf-turnstile-response-token-explained/) cover the field.
+- **`page.status` is still 403 after the action.** The status belongs to the first navigation, which happened before the solve. Submit the form or navigate again inside your `page_action` and read the page you land on. If the site refuses the token itself, check its age (single-use, 300 seconds) and pass `proxy=` with the fetch's own egress. [Cloudflare Turnstile 403](https://blog.peak.fo/cloudflare-turnstile-403-scraper-fix/) covers the refusal.
+- **The fetch lands on "Just a moment..." with no widget.** That page is the managed 5-second challenge, a separate check that wants a `cf_clearance` cookie. [Turnstile token vs cookie](https://blog.peak.fo/cloudflare-turnstile-token-vs-cookie/) explains the difference, and [the Cloudflare 5-second challenge explained](https://blog.peak.fo/the-cloudflare-5-second-challenge-explained/) covers the interstitial.
 
-More on the list: [awesome-turnstile-solvers](https://github.com/CircuitSavage/awesome-turnstile-solvers).
+Two longer reads for this stack: [How to scrape Cloudflare-protected sites without getting blocked](https://blog.peak.fo/how-to-scrape-cloudflare-protected-sites-without-getting-blocked/) (also on [Hashnode](https://peakfo.hashnode.dev/how-to-scrape-cloudflare-protected-sites-without-getting-blocked)) and the [2026 Turnstile developer guide](https://blog.peak.fo/how-to-solve-cloudflare-turnstile-in-2026-dev-guide/).
+
+## Related
+
+Same solve, wired into other stacks: [camoufox-turnstile](https://github.com/CircuitSavage/camoufox-turnstile) (the browser under Scrapling's `StealthyFetcher`) · [playwright-turnstile](https://github.com/CircuitSavage/playwright-turnstile) · [patchright-turnstile](https://github.com/CircuitSavage/patchright-turnstile) · [nodriver-turnstile](https://github.com/CircuitSavage/nodriver-turnstile) · [pydoll-turnstile](https://github.com/CircuitSavage/pydoll-turnstile) · [drissionpage-turnstile](https://github.com/CircuitSavage/drissionpage-turnstile) · [selenium-turnstile](https://github.com/CircuitSavage/selenium-turnstile) · [botasaurus-turnstile](https://github.com/CircuitSavage/botasaurus-turnstile) · [scrapy-turnstile](https://github.com/CircuitSavage/scrapy-turnstile) · [cloudscraper-turnstile](https://github.com/CircuitSavage/cloudscraper-turnstile) (a `requests.Session` drop-in, no browser) · [turnstile-curl](https://github.com/CircuitSavage/turnstile-curl) · [crawlee-turnstile](https://github.com/CircuitSavage/crawlee-turnstile) · [puppeteer-extra-plugin-turnstile](https://github.com/CircuitSavage/puppeteer-extra-plugin-turnstile) · [browser-use-turnstile](https://github.com/CircuitSavage/browser-use-turnstile) · [crawl4ai-turnstile](https://github.com/CircuitSavage/crawl4ai-turnstile). Full list in [awesome-turnstile-solvers](https://github.com/CircuitSavage/awesome-turnstile-solvers).
+
+[cloudflare-turnstile-reversed](https://github.com/CircuitSavage/cloudflare-turnstile-reversed) documents the challenge flow, the widget parameters and the fingerprinting the widget runs before it hands out a token.
 
 ## Legitimate use
 
@@ -193,4 +199,4 @@ Built for automation, QA, and scraping public data. Respect each site's Terms of
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
