@@ -34,10 +34,16 @@ def resolve_api_key(api_key: str | None) -> str:
 def build_body(
     sitekey: str, url: str, proxy: str | None, app_id: str | None = None
 ) -> dict:
-    """Assemble the /solve request body for a Turnstile task."""
-    body = {"task_type": "turnstiletask", "url": url, "sitekey": sitekey}
+    """Assemble the /solve request body for a Turnstile task.
+
+    Peak has two Turnstile tasks. ``turnstiletask`` solves through your proxy
+    and rejects a request that has none; ``turnstiletaskproxyless`` takes just
+    the sitekey and URL. Pick by whether a proxy was given.
+    """
     if proxy:
-        body["proxy"] = proxy
+        body = {"task_type": "turnstiletask", "url": url, "sitekey": sitekey, "proxy": proxy}
+    else:
+        body = {"task_type": "turnstiletaskproxyless", "url": url, "sitekey": sitekey}
     if app_id:
         body["appId"] = app_id
     return body
@@ -68,7 +74,7 @@ def request_token(
             "X-API-Key": key,
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "scrapling-turnstile/0.2.1 (+https://github.com/CircuitSavage/scrapling-turnstile)",
+            "User-Agent": "scrapling-turnstile/0.2.2 (+https://github.com/CircuitSavage/scrapling-turnstile)",
         },
     )
     try:

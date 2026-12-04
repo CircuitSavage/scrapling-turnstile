@@ -1,4 +1,4 @@
-"""scrapling-turnstile — solve Cloudflare Turnstile in Scrapling via Peak.
+"""scrapling-turnstile: solve Cloudflare Turnstile in Scrapling via Peak.
 
 Read the sitekey off a StealthyFetcher page, solve through the Peak API, inject
 the token, keep fetching. Sync helpers for ``StealthyFetcher.fetch`` and async
@@ -37,4 +37,4 @@ __all__ = [
     "PeakError",
 ]
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
