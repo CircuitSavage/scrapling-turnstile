@@ -7,6 +7,7 @@ twins for ``StealthyFetcher.async_fetch``.
 
 from .peak import PeakError, request_token
 from .solver import (
+    WATCH_SCRIPT,
     async_existing_token,
     async_inject_token,
     async_read_sitekey,
@@ -15,6 +16,7 @@ from .solver import (
     existing_token,
     inject_token,
     read_sitekey,
+    sitekey_from_src,
     solve_turnstile,
     turnstile_action,
 )
@@ -26,6 +28,8 @@ __all__ = [
     "read_sitekey",
     "existing_token",
     "inject_token",
+    "sitekey_from_src",
+    "WATCH_SCRIPT",
     # async
     "async_solve_turnstile",
     "async_turnstile_action",
@@ -37,4 +41,4 @@ __all__ = [
     "PeakError",
 ]
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"

@@ -9,13 +9,16 @@ StealthyFetcher's stealth browser often clears a low-risk widget on its own.
 ``turnstile_action`` returns that free token when it finds one and only calls
 Peak when the widget stalls. It waits up to 10 seconds for the widget itself
 (``wait=``), because Scrapling runs the page_action before ``wait_selector``.
+
+``init_script=WATCH_SCRIPT`` records ``turnstile.render()`` calls, so a site
+that draws the widget from JavaScript gets its own callback run with the token.
 """
 
 import os
 
 from scrapling.fetchers import StealthyFetcher
 
-from scrapling_turnstile import turnstile_action
+from scrapling_turnstile import WATCH_SCRIPT, turnstile_action
 
 TARGET = "https://protected.example/login"
 
@@ -29,6 +32,8 @@ def main() -> None:
         TARGET,
         headless=True,
         proxy=PROXY,
+        # Record turnstile.render() calls before any page script runs.
+        init_script=WATCH_SCRIPT,
         # Wait for the widget, solve (or reuse an already-earned token),
         # inject, fire the callback.
         page_action=turnstile_action(

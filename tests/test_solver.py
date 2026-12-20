@@ -250,3 +250,196 @@ def test_request_token_reads_app_id_from_env(monkeypatch):
     monkeypatch.setattr(peak.urllib.request, "urlopen", lambda *a, **k: FakeResp())
     peak.request_token("0xSITEKEY", "https://x.example/")
     assert captured["app_id"] == "app_env"
+
+
+# --------------------------------------------------------------------------- #
+# Widgets drawn with turnstile.render(): frame-list sitekey, WATCH_SCRIPT
+# --------------------------------------------------------------------------- #
+
+import json
+import os
+import shutil
+import subprocess
+
+from scrapling_turnstile import WATCH_SCRIPT, read_sitekey, sitekey_from_src
+
+PATH_SRC = (
+    "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile"
+    "/f/av0/rch/usfth/0x4AAAAAAABkMYinukE8nzKd/auto/fbE/new/normal?lang=auto"
+)
+
+
+def test_sitekey_from_src_reads_the_path_form():
+    assert sitekey_from_src(PATH_SRC) == "0x4AAAAAAABkMYinukE8nzKd"
+
+
+def test_sitekey_from_src_reads_the_query_form():
+    src = "https://challenges.cloudflare.com/turnstile/if?sitekey=0x4AAAAAAABkMYinukE8nzKd&x=1"
+    assert sitekey_from_src(src) == "0x4AAAAAAABkMYinukE8nzKd"
+
+
+@pytest.mark.parametrize(
+    "src",
+    [None, "", 42, "https://example.com/0x4AAAAAAABkMYinukE8nzKd/", "https://challenges.cloudflare.com/turnstile/v0/api.js"],
+)
+def test_sitekey_from_src_rejects_other_urls(src):
+    assert sitekey_from_src(src) is None
+
+
+class FakeFrame:
+    def __init__(self, url):
+        self.url = url
+
+
+class ExplicitRenderPage(FakePage):
+    """No data-sitekey anywhere; the widget frame shows up in page.frames."""
+
+    def __init__(self, frame_urls, js_value=None):
+        super().__init__(sitekey=None)
+        self.frames = [FakeFrame(u) for u in frame_urls]
+        self._js_value = js_value
+
+    def evaluate(self, js, *args):
+        if args:
+            self.injected = args[0]
+            return False
+        if "cf-turnstile-response" in js:
+            return None
+        return self._js_value
+
+
+def test_read_sitekey_falls_back_to_the_frame_list():
+    page = ExplicitRenderPage(["https://protected.example/login", PATH_SRC])
+    assert read_sitekey(page) == "0x4AAAAAAABkMYinukE8nzKd"
+
+
+def test_read_sitekey_returns_none_without_a_widget_frame():
+    page = ExplicitRenderPage(["https://protected.example/login", "about:blank"])
+    assert read_sitekey(page) is None
+
+
+def test_read_sitekey_parses_an_iframe_src_returned_by_page_js():
+    page = ExplicitRenderPage([], js_value=PATH_SRC)
+    assert read_sitekey(page) == "0x4AAAAAAABkMYinukE8nzKd"
+
+
+def test_read_sitekey_prefers_a_recorded_render_call():
+    page = ExplicitRenderPage([PATH_SRC], js_value="0x4AAAAAAARECORDEDRECORD")
+    assert read_sitekey(page) == "0x4AAAAAAARECORDEDRECORD"
+
+
+def test_read_sitekey_survives_a_page_without_frames_or_working_js():
+    class Broken(FakePage):
+        def evaluate(self, js, *args):
+            raise RuntimeError("execution context destroyed")
+
+    assert read_sitekey(Broken()) is None
+
+
+def test_solve_uses_the_frame_sitekey(monkeypatch):
+    seen = {}
+
+    def fake_request(sitekey, url, **kwargs):
+        seen["sitekey"] = sitekey
+        return "SOLVED-TOKEN"
+
+    monkeypatch.setattr(solver, "request_token", fake_request)
+    page = ExplicitRenderPage(["https://protected.example/login", PATH_SRC])
+    assert solve_turnstile(page, api_key="pk_test", wait=0) == "SOLVED-TOKEN"
+    assert seen["sitekey"] == "0x4AAAAAAABkMYinukE8nzKd"
+    assert page.injected == "SOLVED-TOKEN"
+
+
+def test_async_read_sitekey_falls_back_to_the_frame_list():
+    import asyncio
+
+    page = AsyncPatchrightLikePage(None)
+    page.frames = [FakeFrame(PATH_SRC)]
+    assert asyncio.run(solver.async_read_sitekey(page)) == "0x4AAAAAAABkMYinukE8nzKd"
+
+
+def test_no_sitekey_error_names_the_wait():
+    page = FakePage(sitekey=None)
+    with pytest.raises(PeakError) as err:
+        solve_turnstile(page, api_key="pk_test", wait=0)
+    assert "after 0s" in str(err.value)
+
+
+def test_watch_script_is_an_absolute_path_to_a_shipped_file():
+    assert os.path.isabs(WATCH_SCRIPT)
+    assert os.path.isfile(WATCH_SCRIPT)
+    source = open(WATCH_SCRIPT, encoding="utf-8").read()
+    assert "__stWidgets" in source
+    # api.js refuses to load when "turnstile" is already a window property.
+    assert "defineProperty" not in source
+
+
+def test_versions_agree():
+    import scrapling_turnstile
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pyproject = open(os.path.join(root, "pyproject.toml"), encoding="utf-8").read()
+    assert 'version = "%s"' % scrapling_turnstile.__version__ in pyproject
+    assert "scrapling-turnstile/%s " % scrapling_turnstile.__version__ in open(
+        peak.__file__, encoding="utf-8"
+    ).read()
+
+
+NODE = shutil.which("node")
+
+_HARNESS = r"""
+const vm = require('vm'), fs = require('fs');
+const [watchPath, readJs, injectJs] = [process.argv[2], process.argv[3], process.argv[4]];
+const listeners = {};
+const fields = [{ value: '', dispatchEvent() {} }];
+const document = {
+  addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
+  querySelector: () => null,
+  querySelectorAll: (s) => (s.indexOf('cf-turnstile-response') !== -1 ? fields : []),
+};
+const win = { document };
+win.window = win; win.top = win;
+class Event { constructor(t) { this.type = t; } }
+const ctx = vm.createContext({ window: win, document, Event, Array, String });
+const run = (src) => vm.runInContext(src, ctx);
+const out = {};
+run(fs.readFileSync(watchPath, 'utf8'));
+run(fs.readFileSync(watchPath, 'utf8'));          // a second run must be a no-op
+out.turnstileDefinedEarly = 'turnstile' in win;
+let rendered = 0, calls = 0, got = null;
+win.turnstile = { render() { rendered++; return 'w1'; } };
+(listeners.load || []).forEach((f) => f());       // api.js load event
+(listeners.load || []).forEach((f) => f());
+const cb = (t) => { calls++; got = t; };
+out.renderReturn = win.turnstile.render('#w', { sitekey: '0x4AAAAAAAFAKEFAKEFAKEFA', callback: cb });
+win.turnstile.render('#w2', { sitekey: '0x4AAAAAAAFAKEFAKEFAKEFA', callback: cb });
+out.rendered = rendered;
+out.widgets = win.__stWidgets.length;
+out.sitekey = run('(' + readJs + ')()');
+out.fired = run('(' + injectJs + ')')('TOKEN-XYZ');
+out.calls = calls; out.got = got; out.field = fields[0].value;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_watch_script_records_render_and_inject_runs_the_callback_once(tmp_path):
+    harness = tmp_path / "harness.js"
+    harness.write_text(_HARNESS, encoding="utf-8")
+    done = subprocess.run(
+        [NODE, str(harness), WATCH_SCRIPT, solver._READ_SITEKEY_JS, solver._INJECT_TOKEN_JS],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out["turnstileDefinedEarly"] is False
+    assert out["renderReturn"] == "w1"
+    assert out["rendered"] == 2
+    assert out["widgets"] == 2
+    assert out["sitekey"] == "0x4AAAAAAAFAKEFAKEFAKEFA"
+    assert out["fired"] is True
+    assert out["calls"] == 1  # two widgets share one function: it runs once
+    assert out["got"] == "TOKEN-XYZ"
+    assert out["field"] == "TOKEN-XYZ"

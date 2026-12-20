@@ -16,7 +16,7 @@ print(page.css_first("h1::text"))
 
 ## Why this exists
 
-`StealthyFetcher` drives a stealth browser: Chromium through Patchright on current Scrapling (checked on 0.5.2), Camoufox on older releases. Plenty of low-risk Turnstile widgets pass on that fingerprint alone, and this package checks for that first. If `cf-turnstile-response` is already filled, you get that token for free. Scrapling also has its own `solve_cloudflare=True`, which clicks the widget in the browser. Try it; it costs nothing.
+`StealthyFetcher` drives a stealth browser: Chromium through Patchright on current Scrapling (checked on 0.5.4), Camoufox on older releases. Plenty of low-risk Turnstile widgets pass on that fingerprint alone, and this package checks for that first. If `cf-turnstile-response` is already filled, you get that token for free. Scrapling also has its own `solve_cloudflare=True`, which clicks the widget in the browser. Try it; it costs nothing.
 
 The wall shows up when the widget scores the session as risky. Turnstile weighs the IP and the session history far more than the checkbox. From a datacenter IP with no trusted past, the widget holds a fetch at the "Verifying..." spinner or loops it through an invisible challenge that never resolves, and Scrapling hands you a 403 or the challenge HTML. Waiting longer does nothing, because Cloudflare's risk engine mints the token and the click does not.
 
@@ -53,7 +53,7 @@ print("status:", page.status)
 print("title:", page.css_first("title::text"))
 ```
 
-Scrapling runs the `page_action` before it applies `wait_selector`, so `wait_selector=".cf-turnstile"` cannot hold the action back until the widget exists. The action polls for the sitekey itself for up to `wait` seconds (default 10).
+Scrapling runs the `page_action` before it applies `wait_selector`, so `wait_selector=".cf-turnstile"` cannot hold the action back until the widget exists. The action polls for the sitekey itself for up to `wait` seconds (default 10). The lookup tries a `data-sitekey` attribute, then a `turnstile.render()` call recorded by `WATCH_SCRIPT` (see [Widgets drawn with `turnstile.render()`](#widgets-drawn-with-turnstilerender)), then the URL of the `challenges.cloudflare.com` frame in `page.frames`.
 
 Set the key once and let it read from the environment:
 
@@ -94,6 +94,38 @@ page = await StealthyFetcher.async_fetch(
 )
 ```
 
+## Widgets drawn with `turnstile.render()`
+
+Many sites draw the widget from JavaScript with `turnstile.render(el, {sitekey, callback})`. The element then has no `data-sitekey` and no `data-callback`. The iframe sits in a closed shadow root that selectors and page JavaScript can't reach, and the callback is a function only the site's own code holds.
+
+`solve_turnstile` still gets the sitekey on those pages, because the driver lists the Cloudflare frame and the key is a path segment of its URL. It fills `cf-turnstile-response` too. What it can't do alone is run a callback it can't see, so a React or Vue form that keeps the token in its own state never learns the solve happened.
+
+A `page_action` runs after the page has loaded, which is too late to catch the render call. Scrapling's `init_script` option runs a JavaScript file before any page script, and this package ships one. Pass `init_script=WATCH_SCRIPT` to the fetch. The script records each `turnstile.render()` call, and `solve_turnstile` then runs the recorded callback with the token.
+
+```python
+import os
+from scrapling.fetchers import StealthyFetcher
+from scrapling_turnstile import WATCH_SCRIPT, solve_turnstile
+
+def action(page):
+    solve_turnstile(page, api_key=os.environ["PEAK_API_KEY"])
+    page.get_by_role("button", name="Submit").click()
+    page.wait_for_timeout(4000)      # let the page show its verdict
+    return page
+
+page = StealthyFetcher.fetch(
+    "https://peak.fo/demo/cloudflare-turnstile",
+    headless=True,
+    init_script=WATCH_SCRIPT,        # records turnstile.render() calls
+    page_action=action,
+)
+print("Verified valid" in page.get_all_text())
+```
+
+That snippet runs against Peak's [live Turnstile demo](https://peak.fo/demo/cloudflare-turnstile), which renders explicitly and checks the token against Cloudflare's siteverify. With `init_script=WATCH_SCRIPT` the page reports "Verified valid" and the snippet prints `True`. Without it the hidden field is filled, the page's own token box stays empty and Submit fails.
+
+`WATCH_SCRIPT` is the absolute path of a small file inside the installed package, which is the form `init_script` wants. It works the same with `async_fetch` and with `turnstile_action()`. Tested on Scrapling 0.5.4, where `StealthyFetcher` drives Chromium through Patchright. It has not been run on the older Camoufox-based releases, where init scripts run in an isolated world.
+
 ## Native pass vs. an API solve
 
 Scrapling's stealth and Peak cover different failure modes. Use them together.
@@ -128,7 +160,15 @@ Get a valid Turnstile token onto a `page` and inject it. Returns the token. Call
 
 ### `read_sitekey(page)`
 
-Return the Turnstile sitekey rendered on the page (from `.cf-turnstile[data-sitekey]`, any `[data-sitekey]`, or the `challenges.cloudflare.com` iframe `src`), or `None`.
+Return the Turnstile sitekey on the page, or `None`. Checks once, in this order: a `data-sitekey` attribute, a `turnstile.render()` call recorded by `WATCH_SCRIPT`, an iframe the DOM can see, the `challenges.cloudflare.com` frame in `page.frames`.
+
+### `WATCH_SCRIPT`
+
+Absolute path of the init script that records `turnstile.render()` calls. Pass it as `init_script=WATCH_SCRIPT` to `StealthyFetcher.fetch` or `async_fetch`.
+
+### `sitekey_from_src(url)`
+
+Pull the sitekey out of a Turnstile iframe URL, path form or the older `?sitekey=` form. Returns `None` for anything else.
 
 ### `existing_token(page)`
 
@@ -136,7 +176,7 @@ Return the token in `cf-turnstile-response` if Scrapling already passed the widg
 
 ### `inject_token(page, token)`
 
-Write `token` into the response field(s) and fire the widget's `data-callback` in the page's main JavaScript world. Returns `True` if a callback was found and called.
+Write `token` into the response field(s), then run the widget's `data-callback` and every callback `WATCH_SCRIPT` recorded, each distinct function once, in the page's main JavaScript world. Returns `True` if a callback ran.
 
 ### `request_token(sitekey, url, api_key=None, proxy=None, timeout=180.0)`
 
@@ -147,9 +187,9 @@ The raw, blocking Peak call, in case you want the token without a page. Returns 
 ## How it works
 
 1. If `use_existing`, read `cf-turnstile-response`; a filled field means Scrapling already passed, so return that token and skip the solve.
-2. Poll for the sitekey for up to `wait` seconds: the widget's `data-sitekey`, or the Cloudflare iframe `src` when the widget rendered implicitly.
+2. Poll for the sitekey for up to `wait` seconds: the widget's `data-sitekey`, a render call recorded by `WATCH_SCRIPT`, or the URL of the Cloudflare frame in `page.frames`, where the key is a path segment.
 3. Call Peak `POST https://api.peak.fo/solve` with the `sitekey` and `url: page.url`, authenticated with the `X-API-Key` header. With a `proxy` the body carries `task_type: "turnstiletask"` and the proxy; without one it carries `task_type: "turnstiletaskproxyless"`. Peak returns `{"success": true, "data": {"token": "..."}}`.
-4. Inject the token into every `cf-turnstile-response` field (creating a hidden input if the widget hasn't rendered one) and invoke the widget's `data-callback`, so the host page's success handler runs. On a Patchright page the injection runs with `isolated_context=False`, because the callback lives on the site's own `window`.
+4. Inject the token into every `cf-turnstile-response` field (creating a hidden input if the widget hasn't rendered one) and invoke the widget's `data-callback` plus any callback recorded from `turnstile.render()`, so the host page's success handler runs. On a Patchright page the injection runs with `isolated_context=False`, because the callback lives on the site's own `window`.
 
 The sync path calls Peak inline, which is fine inside a synchronous `fetch` action. The async path runs the blocking call in a worker thread so the browser's event loop keeps ticking.
 
@@ -177,14 +217,15 @@ This uses [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campai
 
 Every failure raises `PeakError`, and the message tells you which step broke. Scrapling catches anything a `page_action` raises and writes it to its log as `Error executing page_action: ...`, then returns the response anyway. With `turnstile_action()` the error shows up in that log line. To catch it in code, call `solve_turnstile(page)` inside your own action.
 
+- **`PeakError: No Turnstile sitekey on the page.` on a page that plainly shows the widget (0.2.2 or older).** Those versions looked for a `data-sitekey` attribute or a `?sitekey=` iframe parameter. A page that draws the widget with `turnstile.render()` has neither, Peak's own demo page included, so the solver raised after the full `wait` and never called Peak. Run `pip install -U scrapling-turnstile`. From 0.2.3 the sitekey comes from the widget's frame URL.
 - **`Peak HTTP 400: {"success":false,"error":"Missing required fields: sitekey, url, proxy","error_code":"missing_fields"}`** You are on 0.2.1 or older and called without `proxy=`. Those versions always sent `turnstiletask`, which Peak rejects when no proxy comes with it, so every no-proxy call failed. Upgrade: `pip install -U scrapling-turnstile`. From 0.2.2 a call with no proxy goes out as `turnstiletaskproxyless`.
 - **The token lands in the field and `data-callback` never runs (0.2.1 or older on current Scrapling).** Scrapling's Patchright page evaluates JavaScript in an isolated world, where the site's callback function does not exist, so `inject_token` returned `False` on every page. 0.2.2 injects in the main world. Upgrade.
-- **`PeakError: No Turnstile sitekey on the page. Has the widget rendered yet?`** The solver polled for `wait` seconds and no widget appeared. Raise `wait=` for a slow page. `wait_selector` does not help here, because Scrapling applies it after the `page_action`; that ordering made 0.2.1 and older fail on any widget that rendered late. A widget built by `turnstile.render()` with no `data-sitekey` attribute still exposes the key in the `challenges.cloudflare.com` iframe `src`. If you know the key, pass `sitekey=`. [How to find a Cloudflare Turnstile sitekey](https://blog.peak.fo/how-to-find-a-cloudflare-turnstile-sitekey/) shows where sites hide it.
+- **`PeakError: No Turnstile sitekey on the page after 10s.` (0.2.3)** The solver polled for `wait` seconds and no widget appeared; the message names the wait it used. Raise `wait=` for a slow page. `wait_selector` does not help here, because Scrapling applies it after the `page_action`; that ordering made 0.2.1 and older fail on any widget that rendered late. If it still raises, the widget never loaded (check for a blocked `challenges.cloudflare.com` request) or the page is a full-page challenge with no widget. If you know the key, pass `sitekey=`. [How to find a Cloudflare Turnstile sitekey](https://blog.peak.fo/how-to-find-a-cloudflare-turnstile-sitekey/) shows where sites hide it.
 - **`PeakError: No Peak API key.`** Neither `api_key=` nor `PEAK_API_KEY` held a key. Keys start with `pk_`; the free one comes from the [dashboard](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile).
 - **`PeakError: Peak HTTP <status>: ...`** Peak refused the request, and the body after the colon is Peak's own reason. Check the key and the balance first.
 - **`PeakError: Could not reach Peak: ...`** The request never left your network. Check DNS, the firewall, and any `HTTPS_PROXY` variable in the environment, since `urllib` honours it.
 - **`PeakError: Solve failed: ...`** Peak answered with `success: false` and did not bill the solve. Common causes: a sitekey that does not belong to `page.url`, or a `proxy=` Peak could not connect through. The [Cloudflare Turnstile error codes](https://blog.peak.fo/cloudflare-turnstile-error-codes/) post covers the widget-side codes (110200, 300030, 600010 and the rest).
-- **The token is in the field and the page does not move (0.2.2).** `inject_token` returns `True` only when it found a `data-callback` function and called it. A site that passes a closure to `turnstile.render({callback: ...})` keeps that function out of reach. Write your own `page_action`, call `solve_turnstile(page)`, then click the submit button. [cf-turnstile-response is empty](https://blog.peak.fo/cf-turnstile-response-empty/) and [the cf-turnstile-response token explained](https://blog.peak.fo/the-cf-turnstile-response-token-explained/) cover the field.
+- **The token is in the field and the page acts as if nothing happened** (button stays disabled, or the submit sends an empty token). The site drew the widget with `turnstile.render()` and keeps the token in its own state through the callback it passed. Add `init_script=WATCH_SCRIPT` to the fetch so the solver can run that callback. See [Widgets drawn with `turnstile.render()`](#widgets-drawn-with-turnstilerender). `inject_token` returns `True` only when a callback ran. If the form still waits for a click, write your own `page_action`, call `solve_turnstile(page)`, then click the submit button. [cf-turnstile-response is empty](https://blog.peak.fo/cf-turnstile-response-empty/) and [the cf-turnstile-response token explained](https://blog.peak.fo/the-cf-turnstile-response-token-explained/) cover the field.
 - **`page.status` is still 403 after the action.** The status belongs to the first navigation, which happened before the solve. Submit the form or navigate again inside your `page_action` and read the page you land on. If the site refuses the token itself, check its age (single-use, 300 seconds) and pass `proxy=` with the fetch's own egress. [Cloudflare Turnstile 403](https://blog.peak.fo/cloudflare-turnstile-403-scraper-fix/) covers the refusal.
 - **The fetch lands on "Just a moment..." with no widget.** That page is the managed 5-second challenge, a separate check that wants a `cf_clearance` cookie. [Turnstile token vs cookie](https://blog.peak.fo/cloudflare-turnstile-token-vs-cookie/) explains the difference, and [the Cloudflare 5-second challenge explained](https://blog.peak.fo/the-cloudflare-5-second-challenge-explained/) covers the interstitial.
 
