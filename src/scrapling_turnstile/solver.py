@@ -293,6 +293,7 @@ def solve_turnstile(
 
     Raises:
         PeakError: no sitekey on the page, or Peak could not solve it.
+        PeakProxyError: a PeakError subclass, for Peak's ``proxy_error``.
     """
     if use_existing:
         already = existing_token(page)

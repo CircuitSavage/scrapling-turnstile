@@ -29,7 +29,7 @@ pip install scrapling scrapling-turnstile
 scrapling install   # one-time: pull the browser Scrapling drives
 ```
 
-The package has no runtime dependencies. It drives the Scrapling page you already have.
+The package has no runtime dependencies. It drives the Scrapling page you already have. 0.2.4 adds the error fields described under [Errors](#errors).
 
 ## Quickstart
 
@@ -182,6 +182,38 @@ Write `token` into the response field(s), then run the widget's `data-callback` 
 
 The raw, blocking Peak call, in case you want the token without a page. Returns the token string or raises `PeakError`.
 
+### Errors
+
+From 0.2.4 `PeakError` carries three fields copied from Peak's reply: `error_code` (such as `timeout`, `proxy_error` or `missing_fields`), `status_code` (the HTTP status) and `task_id`. A field is `None` if Peak sent no value for it, and on errors raised before any request went out, such as a missing sitekey.
+
+`PeakProxyError` is a subclass raised for `proxy_error`. Its `proxy_sent` field is `True` if your call passed a `proxy`.
+
+Scrapling swallows what a `page_action` raises, so catch the error inside your own action and keep it where the code after the fetch can read it:
+
+```python
+from scrapling.fetchers import StealthyFetcher
+from scrapling_turnstile import PeakError, PeakProxyError, solve_turnstile
+
+failed = {}
+
+def action(page):
+    try:
+        solve_turnstile(page, proxy=proxy)
+    except PeakError as exc:
+        failed["error"] = exc
+    return page
+
+page = StealthyFetcher.fetch(url, proxy=proxy, page_action=action)
+
+err = failed.get("error")
+if isinstance(err, PeakProxyError) and err.proxy_sent:
+    proxy = next_proxy()           # your code: pick another proxy, then fetch again
+elif err is not None:
+    print(type(err).__name__, err.error_code, err.status_code, err.task_id)
+```
+
+With `proxy_sent` false the proxy that failed is Peak's own, so a different proxy of yours changes nothing. Peak bills successful solves only. The `proxy_error` reply cost nothing in our billing check on 2026-12-24.
+
 **Async twins:** `async_turnstile_action`, `async_solve_turnstile`, `async_read_sitekey`, `async_existing_token`, `async_inject_token`. Same signatures, for `StealthyFetcher.async_fetch`.
 
 ## How it works
@@ -215,7 +247,7 @@ This uses [Peak](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campai
 
 ## Troubleshooting
 
-Every failure raises `PeakError`, and the message tells you which step broke. Scrapling catches anything a `page_action` raises and writes it to its log as `Error executing page_action: ...`, then returns the response anyway. With `turnstile_action()` the error shows up in that log line. To catch it in code, call `solve_turnstile(page)` inside your own action.
+Every failure raises `PeakError` or its subclass `PeakProxyError`, and the message tells you which step broke. Scrapling catches anything a `page_action` raises and writes it to its log as `Error executing page_action: ...`, then returns the response anyway. With `turnstile_action()` the error shows up in that log line. To catch it in code, call `solve_turnstile(page)` inside your own action, as in [Errors](#errors).
 
 - **`PeakError: No Turnstile sitekey on the page.` on a page that plainly shows the widget (0.2.2 or older).** Those versions looked for a `data-sitekey` attribute or a `?sitekey=` iframe parameter. A page that draws the widget with `turnstile.render()` has neither, Peak's own demo page included, so the solver raised after the full `wait` and never called Peak. Run `pip install -U scrapling-turnstile`. From 0.2.3 the sitekey comes from the widget's frame URL.
 - **`Peak HTTP 400: {"success":false,"error":"Missing required fields: sitekey, url, proxy","error_code":"missing_fields"}`** You are on 0.2.1 or older and called without `proxy=`. Those versions always sent `turnstiletask`, which Peak rejects when no proxy comes with it, so every no-proxy call failed. Upgrade: `pip install -U scrapling-turnstile`. From 0.2.2 a call with no proxy goes out as `turnstiletaskproxyless`.
@@ -224,7 +256,8 @@ Every failure raises `PeakError`, and the message tells you which step broke. Sc
 - **`PeakError: No Peak API key.`** Neither `api_key=` nor `PEAK_API_KEY` held a key. Keys start with `pk_`; the free one comes from the [dashboard](https://peak.fo/?utm_source=github&utm_medium=readme&utm_campaign=packages&utm_content=scrapling-turnstile).
 - **`PeakError: Peak HTTP <status>: ...`** Peak refused the request, and the body after the colon is Peak's own reason. Check the key and the balance first.
 - **`PeakError: Could not reach Peak: ...`** The request never left your network. Check DNS, the firewall, and any `HTTPS_PROXY` variable in the environment, since `urllib` honours it.
-- **`PeakError: Solve failed: ...`** Peak answered with `success: false` and did not bill the solve. Common causes: a sitekey that does not belong to `page.url`, or a `proxy=` Peak could not connect through. The [Cloudflare Turnstile error codes](https://blog.peak.fo/cloudflare-turnstile-error-codes/) post covers the widget-side codes (110200, 300030, 600010 and the rest).
+- **`PeakProxyError: Solve failed: Proxy connection failed - verify proxy format (http://user:pass@ip:port) and availability`** Peak could not open a connection through a proxy, and the rest of the message says which one. If you passed `proxy=`, the message names its host and port: test that proxy with `curl -x` from your own machine and retry with one that answers. A proxy that works for the fetch can still fail here, because Scrapling connects to it from your machine and Peak connects from its own servers, so check for an IP allowlist at your provider. In our tests in December 2026 a proxy host name that did not resolve got this reply in 0.1 seconds, and an address that dropped every packet got it after 4 to 22 seconds on some calls and a `timeout` after about 50 seconds on others. If you passed no proxy, the proxy that failed belongs to Peak and no change on your side fixes it: check the [status channel](https://t.me/peakfostatus) and retry later. On 0.2.3 and older the same reply surfaces as a plain `PeakError` with the first sentence only.
+- **`PeakError: Solve failed: ...`** Peak answered with `success: false` and did not bill the solve. The usual cause is a sitekey that does not belong to `page.url`. From 0.2.4 `exc.error_code` holds Peak's code for the failure. The [Cloudflare Turnstile error codes](https://blog.peak.fo/cloudflare-turnstile-error-codes/) post covers the widget-side codes (110200, 300030, 600010 and the rest).
 - **The token is in the field and the page acts as if nothing happened** (button stays disabled, or the submit sends an empty token). The site drew the widget with `turnstile.render()` and keeps the token in its own state through the callback it passed. Add `init_script=WATCH_SCRIPT` to the fetch so the solver can run that callback. See [Widgets drawn with `turnstile.render()`](#widgets-drawn-with-turnstilerender). `inject_token` returns `True` only when a callback ran. If the form still waits for a click, write your own `page_action`, call `solve_turnstile(page)`, then click the submit button. [cf-turnstile-response is empty](https://blog.peak.fo/cf-turnstile-response-empty/) and [the cf-turnstile-response token explained](https://blog.peak.fo/the-cf-turnstile-response-token-explained/) cover the field.
 - **`page.status` is still 403 after the action.** The status belongs to the first navigation, which happened before the solve. Submit the form or navigate again inside your `page_action` and read the page you land on. If the site refuses the token itself, check its age (single-use, 300 seconds) and pass `proxy=` with the fetch's own egress. [Cloudflare Turnstile 403](https://blog.peak.fo/cloudflare-turnstile-403-scraper-fix/) covers the refusal.
 - **The fetch lands on "Just a moment..." with no widget.** That page is the managed 5-second challenge, a separate check that wants a `cf_clearance` cookie. [Turnstile token vs cookie](https://blog.peak.fo/cloudflare-turnstile-token-vs-cookie/) explains the difference, and [the Cloudflare 5-second challenge explained](https://blog.peak.fo/the-cloudflare-5-second-challenge-explained/) covers the interstitial.

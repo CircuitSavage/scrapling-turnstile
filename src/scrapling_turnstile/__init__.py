@@ -5,7 +5,7 @@ the token, keep fetching. Sync helpers for ``StealthyFetcher.fetch`` and async
 twins for ``StealthyFetcher.async_fetch``.
 """
 
-from .peak import PeakError, request_token
+from .peak import PeakError, PeakProxyError, request_token
 from .solver import (
     WATCH_SCRIPT,
     async_existing_token,
@@ -39,6 +39,7 @@ __all__ = [
     # peak client
     "request_token",
     "PeakError",
+    "PeakProxyError",
 ]
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
